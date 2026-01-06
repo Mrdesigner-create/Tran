@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transaction Manager - Ultra Speed & Bin Delete</title>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
+
+    <style>
+        :root { --primary: #007bff; --success: #28a745; --info: #17a2b8; --warning: #ffc107; --danger: #dc3545; --purple: #6f42c1; --dark: #343a40; --grey: #6c757d; }
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; background-color: #f8f9fa; scroll-behavior: smooth; -webkit-font-smoothing: antialiased; }
+        .table-container { will-change: transform; width: 100%; overflow-x: auto; background: white; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 20px; }
+        .sticky-header { position: sticky; top: 0; z-index: 1000; background: white; padding: 10px 15px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .content-area { padding: 15px; }
+        table { width: 100%; border-collapse: collapse; min-width: 900px; }
+        th, td { padding: 10px; text-align: center; border: 1px solid #eee; font-size: 13px; }
+        th { background-color: #f1f5f9; color: #4a5568; text-transform: uppercase; font-size: 11px; position: sticky; top: 0; }
+        button { padding: 8px 12px; border-radius: 6px; border: none; font-weight: 600; cursor: pointer; font-size: 12px; color: white; transition: 0.2s; }
+        button:active { transform: scale(0.95); }
+        .counter-badge { background: #e2e8f0; padding: 6px 10px; border-radius: 6px; font-weight: bold; font-size: 12px; color: var(--dark); }
+        .dropdown { position: relative; }
+        .dropdown-content { display: none; position: absolute; background-color: white; min-width: 140px; box-shadow: 0px 8px 16px rgba(0,0,0,0.1); z-index: 1001; border-radius: 6px; border: 1px solid #ddd; }
+        .dropdown-content button { width: 100%; border-radius: 0; background: white; color: #333; text-align: left; border-bottom: 1px solid #eee; }
+        .show { display: block; }
+        .search-container { margin-left: auto; display: flex; align-items: center; gap: 5px; background: #f1f5f9; padding: 5px 10px; border-radius: 8px; border: 1px solid #ddd; }
+        .highlight-row { background-color: #fff3cd !important; outline: 2px solid var(--warning); }
+        .comm-input { padding: 6px; border: 2px solid var(--primary); border-radius: 4px; width: 160px; }
+        .panel { display: none; margin-bottom: 30px; padding: 20px; border-radius: 12px; background: white; border: 2px solid #eee; }
+        .modal { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); border-radius: 10px; z-index: 1100; width: 90%; max-width: 350px; }
+        .overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); z-index: 1050; }
+        #syncLoader { font-size: 12px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="sticky-header">
+    <button style="background:var(--primary)" onclick="showModal('uploadModal')">➕ Upload</button>
+    <button style="background:var(--purple)" onclick="toggleAndScroll('historySection')">📋 Files</button>
+    <button style="background:var(--warning); color:black" onclick="toggleAndScroll('recycleBinSection')">🗑️ Bin</button>
+    
+    <div class="dropdown">
+        <button style="background:var(--dark)" onclick="toggleDropdown()">📥 Export ▼</button>
+        <div id="dlMenu" class="dropdown-content">
+            <button onclick="openExportModal('excel')">Excel</button>
+            <button onclick="openExportModal('pdf')">PDF</button>
+            <button onclick="window.print()">Print</button>
+        </div>
+    </div>
+
+    <button style="background:var(--info)" onclick="syncData()">🔄 Sync</button>
+    <button style="background:var(--grey)" onclick="toggleAndScroll('settingsSection')">⚙️ Settings</button>
+    
+    <span id="syncLoader">Checking...</span>
+    <div class="counter-badge">Active: <span id="activeCount">0</span></div>
+    
+    <div class="search-container">
+        <input type="text" id="searchInput" oninput="initSearch()" placeholder="Search data..." style="border:none; background:transparent; outline:none; width:120px;">
+        <span id="searchCount" style="font-size:11px;">0/0</span>
+        <button style="padding:2px 6px; background:#ddd; color:black;" onclick="navSearch(-1)">▲</button>
+        <button style="padding:2px 6px; background:#ddd; color:black;" onclick="navSearch(1)">▼</button>
+    </div>
+</div>
+
+<div class="content-area">
+    <div id="settingsSection" class="panel">
+        <h3 style="margin-top:0; color:var(--grey);">⚙️ Cloud Configuration</h3>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+            <div>
+                <label style="font-size:11px; font-weight:bold;">Extra Script URL:</label>
+                <input type="text" id="extUrl" placeholder="Paste secondary URL" style="width:100%; padding:8px; border:1px solid #ccc; border-radius:4px;">
+            </div>
+            <div>
+                <label style="font-size:11px; font-weight:bold;">Notification Email:</label>
+                <input type="email" id="uEmail" placeholder="your@email.com" style="width:100%; padding:8px; border:1px solid #ccc; border-radius:4px;">
+            </div>
+        </div>
+        <button style="background:var(--primary); margin-top:15px;" onclick="saveSettings()">💾 Save & Apply Settings</button>
+    </div>
+
+    <div id="historySection" class="panel">
+        <h3 style="margin-top:0; color:var(--purple);">📋 File Management</h3>
+        <div class="table-container"><table><thead><tr><th>Date</th><th>File Name</th><th>Action</th></tr></thead><tbody id="histBody"></tbody></table></div>
+    </div>
+    
+    <div id="recycleBinSection" class="panel">
+        <h3 style="margin-top:0; color:var(--warning);">🗑️ Recycle Bin (Permanent Actions)</h3>
+        <div class="table-container"><table><thead><tr><th>Date</th><th>File Name</th><th>Restore</th><th>Delete Forever</th></tr></thead><tbody id="binBody"></tbody></table></div>
+    </div>
+
+    <h3 id="mainDataLabel">📊 Live Transactions</h3>
+    <div class="table-container">
+        <table id="mainDataTable"><thead id="tHead"></thead><tbody id="tBody"></tbody></table>
+    </div>
+</div>
+
+<div class="overlay" id="overlay" onclick="hideAll()"></div>
+
+<div class="modal" id="exportModal">
+    <h3>Export Filter</h3>
+    <label>From Date:</label>
+    <input type="date" id="dateFrom" style="width:100%; margin:5px 0 15px 0; padding:8px;">
+    <label>To Date:</label>
+    <input type="date" id="dateTo" style="width:100%; margin:5px 0 15px 0; padding:8px;">
+    <button style="background:var(--success); width:100%; padding:10px;" id="confirmExportBtn">Process Export</button>
+</div>
+
+<div class="modal" id="uploadModal">
+    <h3>Upload Excel</h3>
+    <input type="date" id="upDate" style="width:100%; margin-bottom:15px; padding:8px;">
+    <button style="background:var(--primary); width:100%" onclick="document.getElementById('fIn').click()">Choose File</button>
+</div>
+
+<input type="file" id="fIn" hidden accept=".xlsx, .xls">
+
+<script>
+const FIXED_URL = 'https://script.google.com/macros/s/AKfycbwMA8mXLiUKv1JfEGyyU9woNg9fk2PDumMUWMyKcOdzgNTLdMmBLTf8-X8TRJ-4ZCev/exec';
+let extUrl = localStorage.getItem('extUrl') || '';
+let uEmail = localStorage.getItem('uEmail') || '';
+let db = [];
+let searchMatches = [];
+let searchIdx = -1;
+
+window.onload = () => {
+    document.getElementById('extUrl').value = extUrl;
+    document.getElementById('uEmail').value = uEmail;
+    syncData();
+};
+
+function toggleAndScroll(id) {
+    const panel = document.getElementById(id);
+    const isOpening = panel.style.display !== "block";
+    panel.style.display = isOpening ? "block" : "none";
+    if(isOpening) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function saveSettings() {
+    extUrl = document.getElementById('extUrl').value.trim();
+    uEmail = document.getElementById('uEmail').value.trim();
+    localStorage.setItem('extUrl', extUrl);
+    localStorage.setItem('uEmail', uEmail);
+    syncData();
+}
+
+async function syncData() {
+    updateStatus("Syncing...", "orange");
+    try {
+        const r = await fetch(FIXED_URL);
+        db = await r.json();
+        requestAnimationFrame(() => {
+            render();
+            updateStatus("Live", "green");
+        });
+    } catch(e) { updateStatus("Offline", "red"); }
+}
+
+function render() {
+    const head = document.getElementById('tHead'), body = document.getElementById('tBody');
+    const hBody = document.getElementById('histBody'), bBody = document.getElementById('binBody');
+    body.textContent = ''; hBody.textContent = ''; bBody.textContent = '';
+    if(db.length < 2) return;
+
+    // Headers
+    const hFrag = document.createDocumentFragment();
+    const hRow = document.createElement('tr');
+    let cols = db[1][3].split(" | ");
+    cols.forEach(c => { const th = document.createElement('th'); th.textContent = c; hRow.appendChild(th); });
+    hRow.innerHTML += `<th>Latest Comment</th><th class="no-print">Actions</th>`;
+    hFrag.appendChild(hRow);
+    head.innerHTML = ''; head.appendChild(hFrag);
+
+    const mainFrag = document.createDocumentFragment();
+    const histFrag = document.createDocumentFragment();
+    const binFrag = document.createDocumentFragment();
+    let seenFiles = new Set();
+    let count = 0;
+
+    for(let i=1; i<db.length; i++) {
+        const row = db[i];
+        const [date, time, file, data, history, status, fileId] = row;
+
+        if(!seenFiles.has(fileId)) {
+            const trF = document.createElement('tr');
+            if(status === "ACTIVE") {
+                trF.innerHTML = `<td>${date}</td><td>${file}</td><td><button style="background:var(--danger)" onclick="changeStatus('${fileId}','ARCHIVED')">To Bin</button></td>`;
+                histFrag.appendChild(trF);
+            } else {
+                trF.innerHTML = `<td>${date}</td><td>${file}</td>
+                    <td><button style="background:var(--success)" onclick="changeStatus('${fileId}','ACTIVE')">Restore</button></td>
+                    <td><button style="background:var(--dark)" onclick="permanentDelete('${fileId}')">🔥 Delete Forever</button></td>`;
+                binFrag.appendChild(trF);
+            }
+            seenFiles.add(fileId);
+        }
+
+        if(status === "ACTIVE") {
+            count++;
+            const tr = document.createElement('tr');
+            data.split(" | ").forEach(val => { const td = document.createElement('td'); td.textContent = val; tr.appendChild(td); });
+            let hArr = history ? history.split("\n") : [];
+            let latest = hArr.length > 0 ? hArr[hArr.length-1].replace(/^\d+.*:\s*/, "") : "";
+            tr.innerHTML += `<td><div id="v-${i}">${latest}</div><input id="i-${i}" class="comm-input" style="display:none" value="${latest}"></td>
+                             <td class="no-print"><button style="background:var(--success)" onclick="fastSave(${i})">Save</button> 
+                             <button style="background:var(--warning); color:black;" onclick="showEdit(${i})">Edit</button></td>`;
+            mainFrag.appendChild(tr);
+        }
+    }
+    body.appendChild(mainFrag);
+    hBody.appendChild(histFrag);
+    bBody.appendChild(binFrag);
+    document.getElementById('activeCount').textContent = count;
+}
+
+// PERMANENT DELETE LOGIC
+async function permanentDelete(fid) {
+    if(!confirm("Warning: This will PERMANENTLY delete this file and all its data from the cloud. This cannot be undone. Proceed?")) return;
+    
+    updateStatus("Deleting Forever...", "red");
+    let payload = { action: "PERMANENT_DELETE", fileId: fid, email: uEmail };
+    
+    fetch(FIXED_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+    if(extUrl) fetch(extUrl, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+    
+    setTimeout(syncData, 1500);
+}
+
+async function fastSave(idx) {
+    const input = document.getElementById(`i-${idx}`);
+    const view = document.getElementById(`v-${idx}`);
+    const newVal = input.value;
+    view.textContent = newVal;
+    view.style.display = 'block';
+    input.style.display = 'none';
+    updateStatus("Saving...", "blue");
+
+    let hArr = (db[idx][4] || "").split("\n").filter(x => x.trim() !== "");
+    let suffix = (n) => n + (["st","nd","rd"][((n+90)%100-10)%10-1] || "th");
+    let formattedComm = `${suffix(hArr.length + 1)}: ${newVal}`;
+
+    const payload = { action: "UPDATE_COMMENT", rowData: db[idx][3], comment: formattedComm, email: uEmail };
+    fetch(FIXED_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+    if(extUrl) fetch(extUrl, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+    
+    db[idx][4] = (db[idx][4] ? db[idx][4] + "\n" : "") + formattedComm;
+    setTimeout(() => updateStatus("Live", "green"), 800);
+}
+
+function initSearch() {
+    let val = document.getElementById('searchInput').value.toLowerCase();
+    let rows = Array.from(document.getElementById('tBody').rows);
+    rows.forEach(r => r.classList.remove('highlight-row'));
+    if(!val) { searchMatches = []; searchIdx = -1; document.getElementById('searchCount').textContent = "0/0"; return; }
+    searchMatches = rows.filter(r => r.textContent.toLowerCase().includes(val));
+    searchIdx = searchMatches.length > 0 ? 0 : -1;
+    updateSearchUI();
+}
+function navSearch(dir) {
+    if(!searchMatches.length) return;
+    searchMatches[searchIdx]?.classList.remove('highlight-row');
+    searchIdx = (searchIdx + dir + searchMatches.length) % searchMatches.length;
+    updateSearchUI();
+}
+function updateSearchUI() {
+    if(searchIdx !== -1) {
+        let t = searchMatches[searchIdx];
+        t.classList.add('highlight-row');
+        t.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        document.getElementById('searchCount').textContent = `${searchIdx + 1}/${searchMatches.length}`;
+    }
+}
+
+function openExportModal(type) { showModal('exportModal'); document.getElementById('confirmExportBtn').onclick = () => runExport(type); }
+function runExport(type) {
+    let f = document.getElementById('dateFrom').value, t = document.getElementById('dateTo').value;
+    if(!f || !t) return alert("Select dates");
+    let filtered = db.filter((r,i) => i>0 && r[5]==="ACTIVE" && new Date(r[0]) >= new Date(f) && new Date(r[0]) <= new Date(t));
+    if(!filtered.length) return alert("No data");
+    let heads = [...db[1][3].split(" | "), "Comment"];
+    let data = filtered.map(r => {
+        let h = r[4] ? r[4].split("\n") : [""];
+        return [...r[3].split(" | "), h[h.length-1].replace(/^\d+.*:\s*/, "")];
+    });
+    if(type === 'excel') {
+        let ws = XLSX.utils.aoa_to_sheet([heads, ...data]);
+        let wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Report");
+        XLSX.writeFile(wb, "Report.xlsx");
+    } else if(type === 'pdf') {
+        const { jsPDF } = window.jspdf;
+        let doc = new jsPDF('l'); doc.autoTable({ head:[heads], body:data });
+        doc.save("Report.pdf");
+    }
+    hideAll();
+}
+
+async function changeStatus(fid, stat) {
+    updateStatus("Updating status...", "orange");
+    let payload = { action: "CHANGE_STATUS", fileId: fid, status: stat, email: uEmail };
+    fetch(FIXED_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+    if(extUrl) fetch(extUrl, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+    setTimeout(syncData, 1200);
+}
+
+function showEdit(idx) { document.getElementById(`v-${idx}`).style.display='none'; document.getElementById(`i-${idx}`).style.display='block'; document.getElementById(`i-${idx}`).focus(); }
+function updateStatus(m, c) { const s = document.getElementById('syncLoader'); s.textContent = m; s.style.color = c; }
+function toggleDropdown() { document.getElementById('dlMenu').classList.toggle('show'); }
+function showModal(id) { document.getElementById(id).style.display='block'; document.getElementById('overlay').style.display='block'; }
+function hideAll() { document.querySelectorAll('.modal, .overlay, .dropdown-content').forEach(e=>e.style.display='none'); document.querySelectorAll('.dropdown-content').forEach(e=>e.classList.remove('show')); }
+
+document.getElementById('fIn').onchange = (e) => {
+    const file = e.target.files[0];
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+        const raw = XLSX.utils.sheet_to_json(XLSX.read(new Uint8Array(ev.target.result), {type:"array"}).Sheets[XLSX.read(new Uint8Array(ev.target.result), {type:"array"}).SheetNames[0]], {header:1});
+        const payload = { action:"UPLOAD_FILE", fileName:file.name, uploadDate:document.getElementById('upDate').value, fileId:"F"+Date.now(), rows:raw.slice(1), email: uEmail };
+        fetch(FIXED_URL, {method:'POST', mode:'no-cors', body:JSON.stringify(payload)});
+        if(extUrl) fetch(extUrl, {method:'POST', mode:'no-cors', body:JSON.stringify(payload)});
+        alert("Upload Started..."); hideAll(); setTimeout(syncData, 2000);
+    };
+    reader.readAsArrayBuffer(file);
+};
+</script>
+</body>
+</html>
